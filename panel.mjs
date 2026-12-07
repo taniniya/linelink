@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { BaseClient } from "@evex-dev/linejs/base";
 import { FileStorage } from "@evex-dev/linejs/storage";
 import QRCode from "qrcode";
+import { createApiV1 } from "./api-v1.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PANEL_PORT || process.env.PORT || 3005);
@@ -194,6 +195,18 @@ function sessionToken(req) {
 function errMsg(e) {
   return String((e && e.message) || e).slice(0, 300);
 }
+const apiV1 = createApiV1({
+  dir: DIR,
+  getAccounts,
+  findAccount,
+  getClient,
+  memberList,
+  sendJson,
+  readBody,
+  errMsg,
+  hashPassword,
+});
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   const p = url.pathname;
@@ -245,6 +258,11 @@ const server = http.createServer(async (req, res) => {
       res.end('{"ok":true}');
       return;
     }
+    // REST API v1 (APIキー認証、パネルのセッションは不要)
+    if (p.startsWith("/api/v1")) {
+      if (await apiV1(req, res, url)) return;
+    }
+
     // everything below needs a session
     if (!validSession(sessionToken(req)))
       return sendJson(res, 401, { error: "login required" });

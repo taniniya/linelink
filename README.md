@@ -15,6 +15,7 @@
 - グループへのメッセージ送信（1回のみ、150文字まで。連投機能は入っていません）
 - グループから退出
 - パネル自体のパスワード認証（初回アクセス時に自分で設定）
+- **REST API (v1)**：Webの代わりに curl やプログラムからも操作可能（APIキー認証、操作25種）。詳細は [API.md](API.md)、仕様は起動中の `/api/v1/openapi.json` でも取得できます
 
 ## 必要なもの
 
@@ -34,6 +35,15 @@ npm start
 
 常駐させる場合は `line-panel.service.example`（systemd user service）の例があります。
 
+## REST API を使うには
+
+```bash
+node api-key.mjs   # APIキーを発行 (表示は1回だけ)
+curl -H "X-API-Key: llk_..." http://localhost:3005/api/v1/accounts
+```
+
+詳しくは [API.md](API.md) を見てください。
+
 ## 設定（環境変数）
 
 | 変数 | 既定値 | 説明 |
@@ -41,6 +51,7 @@ npm start
 | `PANEL_PORT` | `3005` | 待ち受けポート |
 | `PANEL_HOST` | `0.0.0.0` | バインド先 |
 | `LINE_DEVICE` | `DESKTOPWIN` | PCとして接続するデバイスタイプ（linejs が対応するもの） |
+| `LINELINK_API_KEY` | (なし) | REST API のキー。設定すると `api-key.mjs` のファイルより優先される |
 
 `.env.example` も参照してください（このツール自体は .env を読み込まないので、systemd やシェルで渡してください）。
 
@@ -55,9 +66,12 @@ npm start
 
 | ファイル | 役割 |
 | --- | --- |
-| `panel.mjs` | 本体（HTTPサーバー・API） |
+| `panel.mjs` | 本体（HTTPサーバー・Web用API） |
 | `page.html` | 画面 |
 | `login-worker.mjs` | QRログイン用ワーカー（アカウント追加ごとに別プロセスで起動） |
+| `api-v1.mjs` | REST API v1（APIキー認証） |
+| `api-key.mjs` | REST APIキーの発行・破棄 |
+| `API.md` | REST API の使い方とエンドポイント一覧 |
 
 ## ライセンス
 

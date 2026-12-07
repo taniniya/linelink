@@ -1,4 +1,5 @@
 node_modules/
+api-key.json
 auth.json
 sessions.json
 accounts.json

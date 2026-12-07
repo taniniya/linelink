@@ -1,11 +1,12 @@
 {
   "name": "linelink",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Web panel for managing your own LINE account logged in as a PC client (QR login via linejs): groups, members, individual/selected kick, single message send, leave group.",
   "type": "module",
   "private": false,
   "scripts": {
-    "start": "node panel.mjs"
+    "start": "node panel.mjs",
+    "api-key": "node api-key.mjs"
   },
   "engines": {
     "node": ">=20"
