@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LINE管理パネル</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: sans-serif; }
+  header { padding: 12px 14px; font-weight: bold; border-bottom: 1px solid #8884; display: flex; justify-content: space-between; align-items: center; }
+  main { padding: 12px 14px; max-width: 720px; margin: 0 auto; }
+  .card { border: 1px solid #8884; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  .grow { flex: 1; }
+  img.icon { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background: #8883; }
+  img.icon.sm { width: 34px; height: 34px; }
+  button { font-size: 15px; padding: 8px 12px; border-radius: 8px; border: 1px solid #8886; background: transparent; cursor: pointer; }
+  button.primary { background: #06c755; color: #fff; border-color: #06c755; }
+  button.danger { color: #d33; border-color: #d336; }
+  button.tab.active { background: #06c755; color: #fff; border-color: #06c755; }
+  input, textarea, select { font-size: 15px; padding: 9px; border-radius: 8px; border: 1px solid #8886; width: 100%; background: transparent; color: inherit; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .group, .member { padding: 9px 4px; border-bottom: 1px solid #8883; cursor: pointer; }
+  .member { cursor: default; }
+  .muted { opacity: .65; font-size: 13px; }
+  .err { color: #d33; }
+  .ok { color: #09883d; }
+  #toast { min-height: 20px; margin-bottom: 8px; }
+  .hidden { display: none; }
+  #qrImg { width: 220px; height: 220px; }
+  .pin { font-size: 28px; letter-spacing: 6px; font-weight: bold; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<header><span>LINE管理パネル</span><span class="muted">LAN / VPN内専用</span></header>
+<main>
+  <div id="toast" class="muted"></div>
+
+  <div id="authView" class="card hidden">
+    <h3 id="authTitle">ログイン</h3>
+    <p class="muted" id="authNote"></p>
+    <div class="row"><input type="password" id="pw" placeholder="パスワード" class="grow"><button class="primary" id="authBtn">ログイン</button></div>
+  </div>
+
+  <div id="appView" class="hidden">
+    <div class="tabs" id="accountTabs"></div>
+
+    <div class="card" id="addAccountCard">
+      <div class="row"><span class="grow"><b>アカウント追加</b> <span class="muted">QRログイン (PC版LINEとして接続)</span></span><button id="startLoginBtn">QRを表示</button></div>
+      <div id="loginBox" class="hidden" style="margin-top:10px">
+        <div class="muted" style="margin-bottom:8px">手順: ① このQRをスマホのLINEで読み取る → ② PINが表示されたらスマホ側で入力 → ③ 完了するとアカウントが追加されます</div>
+        <div class="row">
+          <img id="qrImg" alt="QR">
+          <div>
+            <div id="loginState" class="muted">QRをLINEで読み取ってください</div>
+            <div id="pinBox" class="hidden">PIN: <span class="pin" id="pinText"></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="accountArea" class="hidden">
+      <div class="card">
+        <b>招待リンクでグループに参加</b>
+        <div class="row" style="margin-top:8px"><input id="joinLink" placeholder="https://line.me/R/ti/g/..." class="grow"><button class="primary" id="joinBtn">参加</button></div>
+      </div>
+
+      <div class="card">
+        <b>グループ一覧</b>
+        <div id="groupList" style="margin-top:6px"></div>
+      </div>
+
+      <div class="card hidden" id="detailCard">
+        <div class="row"><button id="backBtn">← 一覧</button><img class="icon" id="dIcon" alt=""><div class="grow"><b id="dName"></b><div class="muted" id="dMeta"></div></div></div>
+        <h4>メンバー</h4>
+        <div id="memberList"></div>
+        <div class="row hidden" id="selBar" style="margin-top:8px"><span class="grow muted"><span id="selCount">0</span>人 選択中</span><button class="danger" id="kickSelBtn">選択した人をキック</button></div>
+        <h4>メッセージ送信 (1回のみ)</h4>
+        <textarea id="msgText" rows="3" maxlength="150" placeholder="150文字以内"></textarea>
+        <div class="row"><span class="muted grow"><span id="msgCount">0</span>/150</span><button class="primary" id="sendBtn">送信</button></div>
+        <h4>その他</h4>
+        <button class="danger" id="leaveBtn">このグループを抜ける</button>
+      </div>
+    </div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const toast = (msg, cls) => { const t = $('toast'); t.textContent = msg || ''; t.className = cls || 'muted'; };
+const api = async (method, path, body) => {
+  const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+};
+const iconUrl = (p) => p ? ('https://profile.line-scdn.net' + p) : '';
+let accounts = [];
+let currentAccount = null;
+let currentGroup = null;
+let loginTimer = null;
+
+async function init() {
+  const me = await api('GET', '/api/me');
+  if (me.setupNeeded) {
+    $('authView').classList.remove('hidden');
+    $('authTitle').textContent = 'パスワード設定';
+    $('authNote').textContent = '初回です。このパネルのパスワードを決めてください (6文字以上)。';
+    $('authBtn').textContent = '設定する';
+    $('authBtn').onclick = async () => {
+      try { await api('POST', '/api/setup', { password: $('pw').value }); location.reload(); }
+      catch (e) { toast(e.message, 'err'); }
+    };
+    return;
+  }
+  if (!me.loggedIn) {
+    $('authView').classList.remove('hidden');
+    $('authBtn').onclick = async () => {
+      try { await api('POST', '/api/login', { password: $('pw').value }); location.reload(); }
+      catch (e) { toast(e.message, 'err'); }
+    };
+    return;
+  }
+  $('appView').classList.remove('hidden');
+  accounts = await api('GET', '/api/accounts');
+  renderAccounts();
+}
+function renderAccounts() {
+  const tabs = $('accountTabs');
+  tabs.innerHTML = '';
+  accounts.forEach((a) => {
+    const b = document.createElement('button');
+    b.className = 'tab' + (currentAccount === a.id ? ' active' : '');
+    b.textContent = a.name;
+    b.onclick = () => selectAccount(a.id);
+    tabs.appendChild(b);
+  });
+  $('accountArea').classList.toggle('hidden', !currentAccount);
+  if (!currentAccount && accounts.length) selectAccount(accounts[0].id);
+}
+async function selectAccount(id) {
+  currentAccount = id;
+  currentGroup = null;
+  $('detailCard').classList.add('hidden');
+  renderAccounts();
+  await loadGroups();
+}
+async function loadGroups() {
+  const list = $('groupList');
+  list.textContent = '読み込み中…';
+  try {
+    const groups = await api('GET', '/api/groups?account=' + encodeURIComponent(currentAccount));
+    list.innerHTML = '';
+    if (!groups.length) { list.textContent = 'グループがありません'; return; }
+    groups.forEach((g) => {
+      const row = document.createElement('div');
+      row.className = 'row group';
+      const img = document.createElement('img');
+      img.className = 'icon'; img.alt = '';
+      if (g.icon) img.src = iconUrl(g.icon);
+      const nm = document.createElement('div');
+      nm.className = 'grow';
+      nm.textContent = g.name;
+      const meta = document.createElement('div');
+      meta.className = 'muted';
+      meta.textContent = g.members + '人';
+      row.appendChild(img); row.appendChild(nm); row.appendChild(meta);
+      row.onclick = () => openGroup(g);
+      list.appendChild(row);
+    });
+  } catch (e) { list.textContent = ''; toast(e.message, 'err'); }
+}
+async function openGroup(g) {
+  currentGroup = g;
+  $('detailCard').classList.remove('hidden');
+  $('dName').textContent = g.name;
+  $('dMeta').textContent = g.members + '人 / MID: ' + g.mid;
+  const di = $('dIcon');
+  if (g.icon) di.src = iconUrl(g.icon); else di.removeAttribute('src');
+  await loadMembers();
+  $('detailCard').scrollIntoView({ behavior: 'smooth' });
+}
+async function loadMembers() {
+  const list = $('memberList');
+  list.textContent = '読み込み中…';
+  try {
+    const r = await api('GET', '/api/members?account=' + encodeURIComponent(currentAccount) + '&chat=' + encodeURIComponent(currentGroup.mid));
+    list.innerHTML = '';
+    r.members.forEach((m) => {
+      const row = document.createElement('div');
+      row.className = 'row member';
+      const img = document.createElement('img');
+      img.className = 'icon sm'; img.alt = '';
+      if (m.icon) img.src = iconUrl(m.icon);
+      const nm = document.createElement('div');
+      nm.className = 'grow';
+      nm.textContent = m.name + (m.mid === r.selfMid ? ' (このアカウント)' : '');
+      if (m.mid !== r.selfMid) {
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'selBox';
+        cb.value = m.mid;
+        cb.style.width = '20px'; cb.style.height = '20px';
+        cb.onchange = updateSelBar;
+        row.appendChild(cb);
+      }
+      row.appendChild(img); row.appendChild(nm);
+      if (m.mid !== r.selfMid) {
+        const kb = document.createElement('button');
+        kb.className = 'danger';
+        kb.textContent = 'キック';
+        kb.onclick = async () => {
+          if (!confirm(m.name + ' をキックしますか？')) return;
+          try { await api('POST', '/api/kick', { account: currentAccount, chat: currentGroup.mid, target: m.mid }); toast('キックしました', 'ok'); await loadMembers(); }
+          catch (e) { toast(e.message, 'err'); }
+        };
+        row.appendChild(kb);
+      }
+      list.appendChild(row);
+    });
+    updateSelBar();
+  } catch (e) { list.textContent = ''; toast(e.message, 'err'); }
+}
+function selectedMids() {
+  return Array.from(document.querySelectorAll('.selBox:checked')).map((b) => b.value);
+}
+function updateSelBar() {
+  const n = selectedMids().length;
+  $('selCount').textContent = n;
+  $('selBar').classList.toggle('hidden', n === 0);
+}
+$('kickSelBtn').onclick = async () => {
+  const targets = selectedMids();
+  if (!targets.length) return;
+  if (!confirm(targets.length + '人をキックしますか？')) return;
+  try {
+    const r = await api('POST', '/api/kick-selected', { account: currentAccount, chat: currentGroup.mid, targets });
+    toast(r.ok + '人をキックしました' + (r.failed && r.failed.length ? ' / 失敗 ' + r.failed.length + '人' : ''), r.failed && r.failed.length ? 'err' : 'ok');
+    await loadMembers();
+  } catch (e) { toast(e.message, 'err'); }
+};
+$('backBtn').onclick = () => { $('detailCard').classList.add('hidden'); currentGroup = null; loadGroups(); };
+$('msgText').addEventListener('input', () => { $('msgCount').textContent = $('msgText').value.length; });
+$('sendBtn').onclick = async () => {
+  try { await api('POST', '/api/send', { account: currentAccount, chat: currentGroup.mid, text: $('msgText').value }); $('msgText').value = ''; $('msgCount').textContent = '0'; toast('送信しました', 'ok'); }
+  catch (e) { toast(e.message, 'err'); }
+};
+$('leaveBtn').onclick = async () => {
+  if (!confirm('このグループを抜けますか？')) return;
+  try { await api('POST', '/api/leave', { account: currentAccount, chat: currentGroup.mid }); toast('グループを抜けました', 'ok'); $('detailCard').classList.add('hidden'); currentGroup = null; await loadGroups(); }
+  catch (e) { toast(e.message, 'err'); }
+};
+$('joinBtn').onclick = async () => {
+  try { const r = await api('POST', '/api/join', { account: currentAccount, link: $('joinLink').value }); toast('「' + r.name + '」に参加しました', 'ok'); $('joinLink').value = ''; await loadGroups(); }
+  catch (e) { toast(e.message, 'err'); }
+};
+$('startLoginBtn').onclick = async () => {
+  try {
+    const { sid } = await api('POST', '/api/accounts/start-login');
+    $('loginBox').classList.remove('hidden');
+    $('loginState').textContent = 'QR準備中…';
+    clearInterval(loginTimer);
+    loginTimer = setInterval(async () => {
+      try {
+        const st = await api('GET', '/api/login-status/' + sid);
+        if (st.hasQr) $('qrImg').src = '/api/login-qr/' + sid + '.png?t=' + Date.now();
+        if (st.state === 'pin' && st.pin) { $('pinBox').classList.remove('hidden'); $('pinText').textContent = st.pin; $('loginState').textContent = '② スマホ側でPINを入力してください'; }
+        if (st.state === 'done') { clearInterval(loginTimer); toast('アカウントを追加しました', 'ok'); accounts = await api('GET', '/api/accounts'); $('loginBox').classList.add('hidden'); renderAccounts(); }
+        if (st.state === 'error') { clearInterval(loginTimer); toast('ログイン失敗: ' + (st.error || ''), 'err'); }
+      } catch (e) { /* retry next tick */ }
+    }, 2000);
+  } catch (e) { toast(e.message, 'err'); }
+};
+init().catch((e) => toast(e.message, 'err'));
+</script>
+</body>
+</html>

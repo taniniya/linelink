@@ -1,0 +1,8 @@
+node_modules/
+auth.json
+sessions.json
+accounts.json
+accounts/
+logins/
+*.log
+.env

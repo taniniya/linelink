@@ -1,0 +1,14 @@
+[Unit]
+Description=line-panel — LINE account management panel
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/line-panel
+ExecStart=/usr/bin/node panel.mjs
+Restart=on-failure
+Environment=PANEL_PORT=3005
+Environment=LINE_DEVICE=DESKTOPWIN
+
+[Install]
+WantedBy=default.target
